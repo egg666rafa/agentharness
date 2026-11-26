@@ -1,0 +1,25 @@
+import {ProjectPanel} from './ProjectPanel';
+import {ArrowLeft,Copy,Download,FileText,FolderOpen,X} from 'lucide-react';
+import {type Detail,type Edit,type Preview,type ReadSource,type Turn} from './types';
+export type PanelTab='artifacts'|'sources'|'changes'|'project';
+export function Diff({edit}:{edit:Edit}){return <div className="edit-diff"><div className="diff-path">{edit.source_path} → {edit.path}</div><p className="diff-count"><span className="diff-add">+{edit.diff.additions}</span> <span className="diff-remove">−{edit.diff.deletions}</span></p><pre aria-label="修改差异">{edit.diff.unified.split('\n').map((line,k)=><div key={k} className={line.startsWith('+')?'diff-add':line.startsWith('-')?'diff-remove':line.startsWith('@@')?'diff-hunk':''}>{line||' '}</div>)}</pre>{edit.diff.truncated&&<p>差异显示已截断，请打开新产物核对完整内容。</p>}</div>}
+type Props={onFeedback:(text:string)=>void;detail:Detail|null;tab:PanelTab;onTab:(t:PanelTab)=>void;preview:Preview|null;busy:boolean;error:string;onBack:()=>void;onClose:()=>void;onArtifact:(path:string,turn:string,start?:number)=>void;onSource:(source:ReadSource,turn:Turn)=>void;onCurrent:(path:string,start?:number)=>void;onCopy:(text:string)=>void};
+export function ResultPanel(p:Props){
+ const turns=[...(p.detail?.turns||[])].reverse();const counts={artifacts:turns.reduce((n,t)=>n+t.artifacts.length,0),sources:turns.reduce((n,t)=>n+(t.sources?.length||0),0),changes:turns.reduce((n,t)=>n+(t.edits?.length||0),0)};const v=p.preview;
+ return <aside className="result-panel" aria-label="结果检查面板"><div className="preview-heading"><FolderOpen size={16}/><strong>结果与来源</strong><button className="icon" aria-label="关闭结果面板" onClick={p.onClose}><X size={18}/></button></div>
+ <div className="panel-tabs" role="tablist" aria-label="结果类型">{(['artifacts','sources','changes','project'] as PanelTab[]).map((tab,i)=><button key={tab} role="tab" aria-selected={p.tab===tab} onClick={()=>p.onTab(tab)}>{['产物','来源','修改','项目'][i]} <small>{tab==='project'?'work':counts[tab]}</small></button>)}</div>
+ {p.tab==='project'?<div className="panel-scroll">{p.detail?<ProjectPanel key={p.detail.session.id} detail={p.detail} onFeedback={p.onFeedback}/>:<p className="panel-note">先创建对话并生成代码。</p>}</div>:<div className="panel-scroll">{p.error&&<p className="panel-error" role="alert">{p.error}</p>}{p.busy&&<p role="status">正在读取…</p>}
+ {v?<><button className="back-list" onClick={p.onBack}><ArrowLeft size={14}/>返回列表</button><h3 className="preview-path">{v.title}</h3>
+ <p className={'version-label '+v.kind}>{v.kind==='recorded'?'运行时读取记录 · 不是当前磁盘内容':v.kind==='artifact'?(v.inherited?'继承产物 · 已提交哈希核对':v.preview_kind==='binary_metadata'?'二进制产物 · 格式信息，不是正文':'本轮产物 · 当前保存内容'):'当前磁盘内容 · 可能与运行时不同'}</p>
+ {v.kind==='recorded'?<p className="panel-note">仅展示模型当时实际读取的片段；未读取的部分不在此记录中。{v.sha256&&<code title={v.sha256}>原文件 SHA256：{v.sha256.slice(0,16)}…</code>}</p>:<p className="panel-note">{v.preview_kind==='binary_metadata'?'此处仅显示格式、大小和校验值；请下载完整文件查看。':`共 ${v.total_lines} 行 · 当前从第 ${v.start} 行显示`}</p>}
+ <div className="preview-actions"><button onClick={()=>p.onCopy(v.lines.map(x=>x.text).join('\n'))}><Copy size={13}/>{v.preview_kind==='binary_metadata'?'复制格式信息':'复制本页'}</button>{v.kind==='artifact'&&v.turn&&<a download href={v.downloadUrl||('/api/turns/'+v.turn+'/download?'+new URLSearchParams({path:v.path}))}><Download size={13}/>下载完整文件</a>}{v.kind==='recorded'&&v.path.startsWith('workspace/')&&<button onClick={()=>p.onCurrent(v.path,Math.max(1,v.start))}>查看当前磁盘版本</button>}</div>
+ <div className="source-lines" aria-label={v.kind==='recorded'?'当时读取的内容':'文件内容'}>{v.lines.map(line=><div key={line.line}><span>{v.preview_kind==='binary_metadata'?'·':line.line}</span><code>{line.text||' '}</code></div>)}{!v.lines.length&&<p className="panel-note">此页没有文本行。</p>}</div>
+ {v.next_line&&<button className="page-next" onClick={()=>v.kind==='artifact'&&v.turn?p.onArtifact(v.path,v.turn,v.next_line!):p.onCurrent(v.path,v.next_line!)}>下一页</button>}</>
+ :<><p className="panel-note">本会话各轮记录 · 点击查看，不会启动任务</p>{p.tab==='sources'&&<p className="panel-note">这里列出成功 read_file / read_artifact 的持久读取片段；搜索命中不等于已读完整文件。</p>}
+ {turns.filter(t=>p.tab==='artifacts'?t.artifacts.length:p.tab==='sources'?t.sources?.length:t.edits?.length).map(t=><section className="panel-turn" key={t.id}><h3>第 {(p.detail?.turns.indexOf(t)||0)+1} 轮 <span>{t.message.slice(0,32)}</span></h3>
+ {p.tab==='artifacts'&&t.artifacts.map(path=><button className="result-item" key={path} onClick={()=>p.onArtifact(path,t.id)}><FileText size={15}/><span>{path}<small>本轮生成的文件</small></span></button>)}
+ {p.tab==='sources'&&t.sources?.map(s=><button className="result-item" key={s.id} onClick={()=>p.onSource(s,t)}><FileText size={15}/><span>{s.path}<small>读取记录 · {s.start_line===null?'空页':`第 ${s.start_line}—${s.end_line} 行`}{s.sha256?' · '+s.sha256.slice(0,8):''}</small></span></button>)}
+ {p.tab==='changes'&&t.edits?.map((edit,i)=><Diff key={i} edit={edit}/>)}
+ </section>)}{!counts[p.tab]&&<div className="panel-empty"><FileText size={26}/><p>暂无{p.tab==='artifacts'?'产物':p.tab==='sources'?'持久读取记录':'修改差异'}</p><small>执行产生真实记录后会出现在这里。</small></div>}</>}
+ </div>}</aside>
+}
