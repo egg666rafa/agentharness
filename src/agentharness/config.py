@@ -7,6 +7,34 @@ import os
 from pathlib import Path
 
 LOCAL_CONFIG_PATH = Path(__file__).resolve().parents[2] / "config.local.json"
+CHAT_CONFIG_PATH = LOCAL_CONFIG_PATH.with_name('config.local.chat.json')
+
+
+def load_wiki_dir():
+    """Read the terminal-only Wiki setting, independently of provider credentials."""
+    path = CHAT_CONFIG_PATH
+    try:
+        override = os.environ.get('AGENTHARNESS_WIKI_DIR')
+        if override is not None:
+            return Path(override).expanduser() if override.strip() else None
+        if any(p.is_symlink() or p.is_junction() for p in (path, *path.parents)):
+            raise ValueError()
+        if not path.exists():
+            return None
+        if not path.is_file():
+            raise ValueError()
+        with path.open('rb') as source:
+            raw = source.read(4097)
+        if len(raw) > 4096:
+            raise ValueError()
+        data = json.loads(raw.decode('utf-8-sig'))
+        if (not isinstance(data, dict) or set(data) - {'wiki_dir'}
+                or (data.get('wiki_dir') is not None and not isinstance(data['wiki_dir'], str))):
+            raise ValueError()
+        setting = data.get('wiki_dir')
+        return path.parent / Path(setting).expanduser() if setting and setting.strip() else None
+    except (OSError, ValueError, RuntimeError):
+        raise ValueError('Invalid terminal Wiki configuration; check AGENTHARNESS_WIKI_DIR or config.local.chat.json') from None
 
 
 PROFILE_DEFAULTS = {

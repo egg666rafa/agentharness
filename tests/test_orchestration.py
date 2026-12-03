@@ -89,8 +89,11 @@ def test_real_runtime_fanout_and_conservation(tmp_path):
     for field,attr in {'max_model_calls':'calls','max_steps':'steps','max_tool_calls':'tool_calls','total_output_tokens':'output_charged'}.items():
         assert getattr(r,attr)<=getattr(r.limits,field)
     t=json.loads((r.run_dir/'trajectory.json').read_text(encoding='utf-8'))
-    from harbor.models.trajectories.trajectory import Trajectory
-    Trajectory.model_validate(t)
+    # Frozen JSON Schema exported from Harbor 0.25.0, ATIF-v1.8.
+    # The independent evaluator owns Harbor's full model-level validation.
+    import jsonschema
+    schema = json.loads((Path(__file__).parent/'fixtures'/'atif-v1.8-harbor-0.25.0.schema.json').read_text(encoding='utf-8'))
+    jsonschema.Draft202012Validator(schema).validate(t)
     assert len(t['subagent_trajectories'])==2
     assert t['final_metrics']['total_completion_tokens']==60
     assert t['extra']['agentharness']['graph_usage_totals']['output']==120

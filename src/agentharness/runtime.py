@@ -4,7 +4,7 @@ S3 checkpoints are authoritative; JSONL events remain an audit trail.
 """
 import asyncio
 import copy
-from dataclasses import asdict, replace
+from dataclasses import asdict, is_dataclass, replace
 from datetime import datetime, timezone
 import hashlib
 from importlib.metadata import version
@@ -34,7 +34,7 @@ def source_version():
 
 
 class Runtime:
-    def __init__(self, provider, inputs: Path, run_dir: Path, limits=None, model_config=None, live=True, on_event=None, task=None, control=None, sandbox=None, model_retries=0, retry_base_seconds=2, context_settings=None, instruction=None, workspace=None, history=None, context_seed=None, stream=False, artifact_sources=None, work_root=None, execution: CommandExecutor | None=None, processes=None, session_id=None, behavior=None, repeat_tool_reminder=False, state_store: RunStateStore | None=None, review_provider=None, observer=None, observer_provider=None, pause_on_budget=False, policy_bundle=None, run_manifest=None, price_table=None, graph_options=None, graph_provider_factory=None, graph_max_concurrent_nodes=4, strategy_memory=None, pre_delivery_verifier=None):
+    def __init__(self, provider, inputs: Path, run_dir: Path, limits=None, model_config=None, live=True, on_event=None, task=None, control=None, sandbox=None, model_retries=0, retry_base_seconds=2, context_settings=None, instruction=None, workspace=None, history=None, context_seed=None, stream=False, artifact_sources=None, work_root=None, execution: CommandExecutor | None=None, processes=None, session_id=None, behavior=None, repeat_tool_reminder=False, state_store: RunStateStore | None=None, review_provider=None, observer=None, observer_provider=None, pause_on_budget=False, policy_bundle=None, run_manifest=None, price_table=None, graph_options=None, graph_provider_factory=None, graph_max_concurrent_nodes=4, strategy_memory=None, pre_delivery_verifier=None, retain_truncated_text=False, readonly_context=""):
         if type(model_retries) is not int or not 0 <= model_retries <= 3:
             raise ValueError('model_retries must be an integer between 0 and 3')
         if isinstance(retry_base_seconds, bool) or not isinstance(retry_base_seconds, (int,float)) or not 0 < retry_base_seconds <= 8:
@@ -105,6 +105,7 @@ class Runtime:
             raise ValueError('State store must own the requested run directory')
         self.limits = limits or Limits()
         self.pause_on_budget = bool(pause_on_budget)
+        self.retain_truncated_text = bool(retain_truncated_text)
         self.budget_grants = []
         self.requested_budget_grants = None
         self.model_config = copy.deepcopy(model_config or {})
@@ -185,10 +186,13 @@ class Runtime:
         self.turn_start = len(self.messages)
         self._turn_goal = self.turn_start if instruction else None
         self._supplement_positions = {}
+        if readonly_context and (self.task.id!='chat' or not instruction or not isinstance(readonly_context,str) or len(readonly_context)>480_000):
+            raise ValueError('本轮只读参考资料超出范围')
         if instruction:
             if not isinstance(instruction,str) or len(instruction)>4000:
                 raise ValueError('Instruction must be bounded text')
-            self.messages.append({'role':'user','content':instruction})
+            # Trust the host label only; attachment and continuation bodies are reference data.
+            self.messages.append({'role':'user','content':instruction+readonly_context})
         self.strategy_memory=None
         settings=self.policy_bundle.strategy_memory
         if settings and settings.enabled:
@@ -289,7 +293,8 @@ class Runtime:
                 self.emit('model_request',call=call,role=role,purpose=purpose,request_context_path=path,max_output_tokens=tokens,timeout_seconds=timeout,retry=attempt+1)
 
     async def explain_failure(self):
-        if self.task.id!='chat' or self.state not in {'FAILED','LIMITED'} or self.final:
+        if (self.task.id!='chat' or self.state not in {'FAILED','LIMITED'} or self.final
+                or (self.retain_truncated_text and self.reason=='model_output_truncated')):
             return
         from .failure_reporting import attempts,host_report,DIAGNOSIS_GUIDANCE
         from .context import estimate
@@ -586,8 +591,24 @@ class Runtime:
             projection['project'] = partial(self.context.project_working_set, original=original,
                                             turn_start=self.turn_start, sources=sources,
                                             host_notes=host_request_notes, finalize=finalize)
-        self.context_messages, stats = self.context.assemble(
-            messages,self.request_specs,hard,pending=pending,finalize=finalize,**projection)
+        reclaim=getattr(self,'workbench_reclaim',None)
+        # Manual reclaim applies only at a real, new request assembly and never to
+        # a frozen append-only / working-set request layout.
+        manual=bool(reclaim and reclaim())
+        prior=None
+        if manual and not append_only and not projection:
+            from dataclasses import replace
+            prior=self.context.settings
+            self.context.settings=replace(prior,enabled=True,trigger_tokens=100,keep_recent_tokens=100)
+        try:
+            self.context_messages, stats = self.context.assemble(
+                messages,self.request_specs,hard,pending=pending,finalize=finalize,**projection)
+        finally:
+            if prior is not None:self.context.settings=prior
+        if reclaim:
+            stats['hard_context_tokens']=hard
+        if manual:
+            stats['workbench_reclaim']='applied' if prior is not None and stats.get('compacted') and stats['after']<stats['before'] and stats['after']<=hard else 'no_reduction'
         self._assembly_stats = stats
         self.emit('context_estimate', tokens=stats['after'], method='JSON characters / 3 + conservative image reserve (estimate, not exact tokenizer)', **stats)
         if stats['after'] > hard:
@@ -682,8 +703,15 @@ class Runtime:
             raise ValueError('Resume cannot replace the frozen policy bundle')
         config = data['model_config']
         from .config import ModelConfig
-        if model_config is not None and asdict(ModelConfig(**model_config)) != asdict(ModelConfig(**config)):
-            raise ValueError('Resume must use the same endpoint and model; no silent provider switch')
+        if model_config is not None:
+            # An already validated, host-supplied route can be compared without
+            # trying to load a Web-only endpoint into the built-in CLI allowlist.
+            if is_dataclass(model_config) and not isinstance(model_config,type):
+                matches = asdict(model_config) == config
+            else:
+                matches = asdict(ModelConfig(**model_config)) == asdict(ModelConfig(**config))
+            if not matches:
+                raise ValueError('Resume must use the same endpoint and model; no silent provider switch')
         from .delivery import chat_task
         restored_task = chat_task(data.get("delivery")) if data["task_id"] == "chat" else get_task(data["task_id"])
         resume_history=None
@@ -1452,6 +1480,10 @@ class Runtime:
                 self.emit('assistant_message', message=public_message(reply.message))
                 # Never execute calls from a truncated or filtered response.
                 if reply.finish_reason == 'length':
+                    content=reply.message.get('content')
+                    if (self.retain_truncated_text and reported and not reply.message.get('tool_calls')
+                            and isinstance(content,str) and content.strip()):
+                        self.final=content  # Preserve exact provider text, not a UI delta window or a successful completion.
                     self.stop('LIMITED', 'model_output_truncated')
                     break
                 if reply.finish_reason not in {'stop', 'tool_calls'}:

@@ -12,7 +12,9 @@ from agentharness.tools import SPECS
 
 
 @pytest.fixture
-def server():
+def server(monkeypatch):
+    # The SDK fixture must actually reach this process, never a Windows proxy.
+    monkeypatch.setenv('NO_PROXY', '127.0.0.1,localhost,::1')
     class Handler(BaseHTTPRequestHandler):
         status = 200
         requests = []

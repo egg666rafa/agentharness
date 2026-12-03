@@ -1,0 +1,27 @@
+{
+  "name": "agentharness-vue-workbench",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "vue-tsc --noEmit && vite build",
+    "test": "node --experimental-strip-types --test src/*.test.ts"
+  },
+  "dependencies": {
+    "@tiptap/core": "3.35.1",
+    "@tiptap/extension-document": "3.35.1",
+    "@tiptap/extension-mention": "3.35.1",
+    "@tiptap/extension-paragraph": "3.35.1",
+    "@tiptap/extension-text": "3.35.1",
+    "@tiptap/pm": "3.35.1",
+    "@tiptap/suggestion": "3.35.1",
+    "@tiptap/vue-3": "3.35.1",
+    "lucide-vue-next": "0.468.0",
+    "vue": "3.5.25"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-vue": "6.0.2",
+    "typescript": "5.9.3",
+    "vite": "7.2.2",
+    "vue-tsc": "3.1.5"
+  }
+}

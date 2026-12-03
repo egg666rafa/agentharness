@@ -312,15 +312,26 @@ def test_malformed_capture_is_explicit_and_no_record(manager, tmp_path):
     assert manager.project_memory.list(s['workspace_id']) == []
 
 
-def test_synthetic_three_arm_probe_keeps_explicit_evidence_level(tmp_path):
-    import importlib.util
-    path = Path(__file__).resolve().parents[1]/'eval/micro/run_project_memory.py'
-    spec = importlib.util.spec_from_file_location('project_memory_probe', path)
-    module = importlib.util.module_from_spec(spec);spec.loader.exec_module(module)
-    run = module.run
-    out = tmp_path/'three-arms'
-    assert run(out) == 0
-    report = read_atomic_json(out/'report.json')
-    assert report['model_calls'] == 0 and report['live_agent_effect'] == 'NOT_RUN'
-    assert len(report['rows']) == 18
-    assert all(r['expectation_met'] for r in report['rows'])
+@pytest.mark.parametrize('task,query,marker', [
+    ('SQLite WAL lock retry', 'WAL lock', 'fixture_busy_timeout_42'),
+    ('Word export empty title', 'Word title', 'fixture_empty_title_43'),
+    ('localhost port timeout', 'localhost timeout', 'fixture_port_probe_44'),
+    ('web_search search_unavailable', 'web_search', 'fixture_search_config_45'),
+    ('archive SHA256 file changes', 'archive SHA256', 'fixture_archive_changed_46'),
+    ('container initialization duplicate execution', 'container initialization', 'fixture_init_receipt_47'),
+])
+def test_synthetic_memory_related_source_not_placebo(manager, tmp_path, task, query, marker):
+    """Source recoverability only; no model response or agent score is inferred."""
+    s = session(manager, tmp_path)
+    _, related = seed(manager, s, text=task, observations=[(False, marker)])
+    _, unrelated = seed(manager, s, text='botanical orchid photosynthesis',
+                        observations=[(False, 'unrelated_fixture_99')])
+    relevant = freeze(manager, s, query)
+    placebo = freeze(manager, s, 'botanical orchid photosynthesis')
+    assert [e['id'] for e in relevant['entries']] == [related['id']]
+    assert [e['id'] for e in placebo['entries']] == [unrelated['id']]
+    assert marker in read_snapshot(relevant, relevant['entries'][0]['path']).decode('utf-8')
+    assert marker not in read_snapshot(placebo, placebo['entries'][0]['path']).decode('utf-8')
+    other = session(manager, tmp_path, 'other-project')
+    assert not freeze(manager, other, query)['entries']
+    assert related['source']['runtime_state_is_not_acceptance'] is True

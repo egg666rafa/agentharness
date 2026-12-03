@@ -121,25 +121,41 @@ def test_legacy_queued_observer_keeps_original_off_role(tmp_path):
     asyncio.run(scenario())
 
 
-def test_legacy_recovery_fixture_does_not_advertise_unintercepted_named_executor(tmp_path):
-    import importlib.util
+def test_legacy_run_only_interrupted_side_effect_is_not_replayed(tmp_path):
+    from agentharness.runtime import Runtime
+    from agentharness.tasks import get_task
+    from conftest import call, tool_reply
     from pathlib import Path
-    spec=importlib.util.spec_from_file_location('consolidation_harness_runner',Path(__file__).resolve().parents[1]/'eval/run_harness.py')
-    runner=importlib.util.module_from_spec(spec);spec.loader.exec_module(runner)
+
+    inputs = tmp_path / 'inputs'
+    inputs.mkdir()
+    work = tmp_path / 'work'
+    work.mkdir()
+    marker = work / 'counter.txt'
+
     class Backend:
-        ready=True
-        last_cleanup_confirmed=True
-        calls=0
-        async def run(self,command,root,timeout):
-            self.calls+=1
-            marker=Path(root)/'counter.txt'
-            marker.write_text(str(int(marker.read_text())+1) if marker.exists() else '1')
-            self.last_cleanup_confirmed=True
-            return {'exit_code':0,'output':'','truncated':False}
-        async def run_named(self,*args):
-            pytest.fail('legacy injection must not advertise a richer unintercepted port')
-    backend=Backend()
-    result=asyncio.run(runner.recovery_fixture(tmp_path,backend))
-    assert result['status']=='PASS' and result['interface']=='legacy-run-only-compatibility'
-    assert backend.calls==result['real_command_executions']==1
-    assert result['resume_model_calls']==0 and result['marker']=='1'
+        ready = True
+        last_cleanup_confirmed = True
+        calls = 0
+        # Deliberately exercise the legacy run-only compatibility port.
+        run_named = None
+
+        async def run(self, command, root, timeout):
+            assert command == 'fixture-increment'
+            assert Path(root) == work
+            self.calls += 1
+            marker.write_text(str(int(marker.read_text()) + 1 if marker.exists() else 1))
+            # Interruption AFTER a synthetic side effect, before a durable result.
+            raise asyncio.CancelledError()
+
+    backend = Backend()
+    first_provider = ScriptedProvider([tool_reply(call('effect', 'run_command',
+        command='fixture-increment', timeout_seconds=30))])
+    first = Runtime(first_provider, inputs, tmp_path/'run', task=get_task('chat'),
+                    live=False, work_root=work, execution=backend)
+    assert asyncio.run(first.run())['state'] == 'INTERRUPTED'
+    followup = ScriptedProvider([])
+    resumed = asyncio.run(Runtime.from_checkpoint(followup, tmp_path/'run', execution=backend).run())
+    assert (resumed['state'], resumed['reason']) == ('WAITING_USER', 'uncertain_tool_outcome')
+    assert backend.calls == 1 and marker.read_text() == '1'
+    assert not followup.requests

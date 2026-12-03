@@ -151,6 +151,7 @@ def main(argv=None):
     p.add_argument('--max-concurrent-tasks',type=int,choices=range(1,5),default=2,help='Independent session slots (1-4); each session stays serial')
     p.add_argument('--config',help='Explicit read-only private model configuration; never copied to storage or sent to the browser')
     p.add_argument('--storage',help='Explicit chat state directory; use a separate D/E-drive directory for isolated feature trials')
+    p.add_argument('--workbench-config',help='Opt in to Vue model orchestration with a host-owned model/channel configuration; requires --storage')
     p.add_argument('--learning-resources',action='store_true',help='Enable opt-in skills and project semantic knowledge; no automatic model calls')
     p.add_argument('--execution-image',help='Explicitly validate an existing local Docker image for session work commands; no pull or host fallback')
     p = commands.add_parser('doctor')
@@ -176,20 +177,58 @@ def main(argv=None):
     p.add_argument('--profile',choices=tuple(PROFILE_DEFAULTS))
     p.add_argument('--retry-pending-write',action='store_true',help='Explicitly authorize retry ONLY if pending create target is absent; never overwrite partial files')
     p.add_argument('--pause-after-tools',type=int)
+    p = commands.add_parser('chat',help='Interactive terminal chat; existing batch commands are unchanged')
+    p.add_argument('--profile',choices=('daily','eval'),help='New sessions default to daily; resumed sessions keep their profile')
+    p.add_argument('--resume',nargs='?',const='',metavar='SESSION_ID',help='Continue last session if no ID is supplied')
+    p.add_argument('--storage',help='Session ledger directory (default: runs/chat-cli)')
+    p.add_argument('--workspace',help='Explicit workspace binding for a new session')
+    p.add_argument('--execution-image',help='Opt in to the existing isolated work-copy backend after self-check')
+    p.add_argument('--config',help='Explicit read-only private model configuration for this invocation')
+    p = commands.add_parser('dual-chat', help='Read-only Planner followed by a fixed-model terminal Executor')
+    p.add_argument('--run-dir', required=True, help='New isolated run directory, or existing one with --resume')
+    p.add_argument('--task', required=True, help='Initial task, or a new user message when resuming')
+    p.add_argument('--budget-usd', help='Shared estimated USD ceiling, at most 0.35; no budgeted resume')
+    p.add_argument('--observer', action='store_true', help='One read-only correction attempt; requires a new budgeted dual trial')
+    p.add_argument('--executor-only', action='store_true', help='Single official-model comparison without Planner')
+    p.add_argument('--planner-profile', choices=('daily','eval'))
+    p.add_argument('--executor-profile', choices=('daily','eval'))
+    p.add_argument('--planner-config', help='Explicit private configuration for the Planner')
+    p.add_argument('--executor-config', help='Explicit private configuration for the Executor')
+    p.add_argument('--workspace', help='Authorized source to copy into the Executor work copy only')
+    p.add_argument('--execution-image', help='Enable sandboxed commands with terminal approval for the Executor')
+    p.add_argument('--resume', action='store_true', help='Continue the existing Executor session, without re-planning')
+    p = commands.add_parser('chat-api',help='Loopback-only read-only-tool SSE chat API')
+    p.add_argument('--profile', choices=('daily','eval'), default='daily')
+    p.add_argument('--port', type=int, default=8781)
+    p.add_argument('--storage', help='Separate API ledger (default: runs/chat-api)')
+    p.add_argument('--config', help='Explicit read-only private model configuration')
     p = commands.add_parser('status',help='Read checkpoint state/counters without a model request')
     p.add_argument('--run-dir',required=True)
     p = commands.add_parser('check')
     p.add_argument('--run-dir', required=True)
     args = parser.parse_args(argv)
     try:
+        if args.command == 'chat':
+            from .chat_cli import run_chat
+            with use_config_file(args.config):
+                return asyncio.run(run_chat(args,root_dir()/'runs'/'chat-cli'))
+        if args.command == 'dual-chat':
+            from .dual_chat import main as run_dual_chat
+            return run_dual_chat(args)
+        if args.command == 'chat-api':
+            from .chat_api import serve
+            with use_config_file(args.config):
+                return serve(Path(args.storage) if args.storage else root_dir()/'runs'/'chat-api',
+                             profile=args.profile, port=args.port)
         if args.command == 'web':
             if args.legacy:
-                if args.execution_image or args.max_concurrent_tasks!=2 or args.learning_resources or args.storage or args.config:raise ValueError('execution/concurrency options are only supported by the chat workbench')
+                if args.execution_image or args.max_concurrent_tasks!=2 or args.learning_resources or args.storage or args.config or args.workbench_config:raise ValueError('execution/concurrency options are only supported by the chat workbench')
                 from .web import serve
             else:
                 from .chat_web import serve
+                if args.workbench_config and not args.storage:raise ValueError('Explicit --storage is required with --workbench-config')
                 with use_config_file(args.config):
-                    return serve(args.port,execution_image=args.execution_image,max_concurrent_tasks=args.max_concurrent_tasks,learning_resources_enabled=args.learning_resources,storage=args.storage)
+                    return serve(args.port,execution_image=args.execution_image,max_concurrent_tasks=args.max_concurrent_tasks,learning_resources_enabled=args.learning_resources,storage=args.storage,**({'workbench_config':args.workbench_config} if args.workbench_config else {}))
             return serve(args.port)
         if args.command == 'status':
             data=load_checkpoint(Path(args.run_dir))

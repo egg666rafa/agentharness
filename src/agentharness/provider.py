@@ -301,6 +301,20 @@ class ChatCompletionsProvider:
         await self.client.close()
 
 
+
+class VerifiedSidecarProvider(ChatCompletionsProvider):
+    """Planning and nodes use the same provenance-checked SSE as the controller."""
+    def accept_reasoning(self,value):
+        # Some relays send a separate reasoning delta even on an ordinary chat route.
+        # Do not persist, render or feed it back; keep the existing shape/size guard.
+        if not self.thinking_enabled and isinstance(value,str) and len(value)<=200000:
+            return ''
+        return super().accept_reasoning(value)
+
+    async def complete(self,messages,tools,max_tokens,timeout):
+        return await self.complete_stream(messages,tools,max_tokens,timeout,lambda _:None)
+
+
 def make_provider(config, key, *, chat_factory=ChatCompletionsProvider, **options):
     if config.reasoning_protocol == 'responses':
         from .responses_provider import ResponsesProvider

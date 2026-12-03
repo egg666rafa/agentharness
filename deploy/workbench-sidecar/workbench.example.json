@@ -1,0 +1,69 @@
+{
+  "daily": {
+    "profile": "custom-ee2a62c7792f0924182402dcc9a5a17e",
+    "label": "GLM 5.3 Flash Cheap"
+  },
+  "controller": {
+    "profile": "custom-9131358ba5807b955bf60562421e538d",
+    "label": "GPT 6.2 Sol"
+  },
+  "channels": {
+    "sol": {
+      "profile": "custom-9131358ba5807b955bf60562421e538d",
+      "label": "GPT 6.2 Sol"
+    },
+    "astra": {
+      "profile": "custom-9496b1e56317976d0dbb74ea82d0b17a",
+      "label": "GPT 6.2 Astra"
+    },
+    "deepseek": {
+      "profile": "custom-99840e92b22bb0cc9e0f131ede1dc325",
+      "label": "DeepSeek V4.1 Flash"
+    }
+  },
+  "handles": {
+    "sol": {
+      "label": "GPT 6.2 Sol",
+      "channels": [
+        "sol"
+      ]
+    },
+    "astra": {
+      "label": "GPT 6.2 Astra",
+      "channels": [
+        "astra"
+      ]
+    },
+    "deepseek": {
+      "label": "DeepSeek V4.1 Flash",
+      "channels": [
+        "deepseek"
+      ]
+    }
+  },
+  "relay_profiles": {
+    "custom-ee2a62c7792f0924182402dcc9a5a17e": {
+      "group": "guomo",
+      "model": "glm-5.3-flash-cheap",
+      "family": "glm"
+    },
+    "custom-9131358ba5807b955bf60562421e538d": {
+      "group": "gpt",
+      "model": "gpt-6.2-sol",
+      "family": "gpt"
+    },
+    "custom-9496b1e56317976d0dbb74ea82d0b17a": {
+      "group": "gpt",
+      "model": "gpt-6.2-astra",
+      "family": "gpt"
+    },
+    "custom-99840e92b22bb0cc9e0f131ede1dc325": {
+      "group": "guomo",
+      "model": "deepseek-v4.1-flash",
+      "family": "deepseek"
+    }
+  },
+  "sidecar": {
+    "daily_output_tokens": 200000
+  }
+}

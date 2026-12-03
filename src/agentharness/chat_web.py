@@ -2,6 +2,7 @@
 import asyncio
 from contextlib import asynccontextmanager
 import json
+import re
 from pathlib import Path
 import secrets
 from fastapi import FastAPI, Request
@@ -9,20 +10,31 @@ from fastapi.responses import FileResponse, JSONResponse, StreamingResponse, Res
 from fastapi.staticfiles import StaticFiles
 from .sessions import ChatManager
 from .tools import ToolFailure
+from .workbench_inputs import MESSAGE_HTTP_BYTES
 
 ROOT=Path(__file__).resolve().parents[2]
 ASSETS=Path(__file__).with_name('web_assets')/'chat'
+VUE_ASSETS=ROOT/'frontend'/'workbench'/'dist'
 
 
-def create_app(manager=None,port=8765):
+def create_app(manager=None,port=8765,*,workbench_config=None,vue_assets=None):
     manager=manager or ChatManager(ROOT/'runs/chat')
+    from .chat_models import ModelCatalog
+    manager.model_catalog=ModelCatalog(manager.storage)
+    if workbench_config is not None:
+        from .model_workbench import Workbench
+        manager.workbench=Workbench(manager,workbench_config)
+    wb=getattr(manager,'workbench',None)
+    vue=Path(vue_assets) if vue_assets is not None else VUE_ASSETS
     token=secrets.token_urlsafe(32)
     hosts={f'127.0.0.1:{port}',f'localhost:{port}'}
     @asynccontextmanager
     async def lifespan(app):
         await manager.start()
         try:yield
-        finally:await manager.close()
+        finally:
+            if wb:await wb.close()
+            await manager.close()
     app=FastAPI(lifespan=lifespan,docs_url=None,redoc_url=None,openapi_url=None)
     app.state.manager=manager
     @app.middleware('http')
@@ -39,12 +51,15 @@ def create_app(manager=None,port=8765):
                     return JSONResponse({'error':'Explicit local JSON request required'},403)
                 try:length=int(request.headers.get('content-length','-1'))
                 except ValueError:length=-1
-                if not 0<=length<=(64000 if request.url.path=='/api/preferences' else 16000):return JSONResponse({'error':'Request must have a bounded content length'},413)
+                chat_message=bool(wb and wb.sidecar and request.method=='POST'
+                    and re.fullmatch(r'/api/sessions/[a-f0-9]{32}/messages',request.url.path))
+                cap=MESSAGE_HTTP_BYTES if chat_message else 64000 if request.url.path=='/api/preferences' else 16000
+                if not 0<=length<=cap:return JSONResponse({'error':'Request must have a bounded content length'},413)
         response=await call_next(request)
         response.headers.update({'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer'})
         if not request.url.path.startswith('/preview-frame/'):
             response.headers['Content-Security-Policy']="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; frame-src http://"+host+"/preview-frame/"
-        if request.url.path=='/':
+        if request.url.path in {'/','/workbench/'}:
             response.set_cookie('ah_chat',token,httponly=True,samesite='strict')
         return response
     @app.exception_handler(ValueError)
@@ -71,7 +86,24 @@ def create_app(manager=None,port=8765):
         manager.changed()
         return result
     @app.get('/api/index')
-    async def index():return manager.index()
+    async def index():
+        result=manager.index()
+        try:result['profiles'].extend(manager.model_catalog.profiles())
+        except ValueError as exc:result['model_catalog_error']=str(exc)
+        if wb:result['workbench']=wb.index()
+        return result
+    @app.post('/api/chat-models/discover')
+    async def discover_models(request:Request):
+        data=await body(request)
+        if set(data)!={'base_url','api_key'}:raise ValueError('需要 API 地址与 API Key')
+        return await manager.model_catalog.discover(data['base_url'],data['api_key'])
+    @app.post('/api/chat-models/add')
+    async def add_models(request:Request):
+        data=await body(request)
+        if set(data)!={'discovery_id','models'}:raise ValueError('需要本次获取的列表与所选模型')
+        result=manager.model_catalog.add(data['discovery_id'],data['models'])
+        if result['added']:manager.changed()
+        return result
     @app.post('/api/search/check')
     async def search_check(request:Request):
         data=await body(request)
@@ -95,7 +127,9 @@ def create_app(manager=None,port=8765):
         data=await body(request)
         return manager.create_session(data.get('workspace_id'),data.get('profile'),data.get('mode','general'))
     @app.get('/api/sessions/{key}')
-    async def detail(key:str):return manager.detail(key)
+    async def detail(key:str):
+        value=manager.detail(key)
+        return wb.project(value) if wb else value
     @app.post('/api/sessions/{key}/fork')
     async def fork(key:str,request:Request):
         data=await body(request)
@@ -137,7 +171,20 @@ def create_app(manager=None,port=8765):
     async def message(key:str,request:Request):
         data=await body(request)
         from .task_options import message_arguments
+        feature=data.pop('orchestration',None)
+        if feature is not None:
+            if not wb:raise ValueError('Workbench orchestration is not enabled for this instance')
+            turn=manager.submit(key,**message_arguments(data),workbench_options=feature)
+            return {name:turn[name] for name in ('id','session_id','state','created')}
         return manager.submit(key,**message_arguments(data))
+    @app.post('/api/turns/{key}/workbench-actions')
+    async def workbench_action(key:str,request:Request):
+        if not wb:raise ValueError('Workbench orchestration is not enabled for this instance')
+        return await wb.action(key,await body(request))
+    @app.get('/api/turns/{key}/workbench-artifact')
+    async def workbench_evidence(key:str,path:str,start:int=1):
+        if not wb:raise ValueError('Workbench orchestration is not enabled for this instance')
+        return wb.evidence(key,path,start)
     def project_memory():
         if manager.project_memory is None:raise ValueError('项目经验记忆实验尚未启用')
         return manager.project_memory
@@ -241,15 +288,33 @@ def create_app(manager=None,port=8765):
         manager.session(key)
         async def stream():
             # Every reconnect starts with a current snapshot. GET never starts/resumes a run.
-            revision=-1;heartbeat=0
+            revision=-1;heartbeat=0;last_health=None;last_metric=None
             while not await request.is_disconnected():
-                if revision!=manager.revision:
-                    revision=manager.revision
-                    yield f'id: {revision}\nevent: snapshot\ndata: '+json.dumps(manager.detail(key),ensure_ascii=False)+'\n\n'
+                health=wb.channels_view() if wb and heartbeat%5==0 else last_health
+                if revision!=manager.revision or health!=last_health:
+                    if revision==manager.revision:manager.changed()
+                    revision=manager.revision;last_health=health
+                    snapshot=manager.detail(key)
+                    if wb:snapshot=wb.project(snapshot)
+                    yield f'id: {revision}\nevent: snapshot\ndata: '+json.dumps(snapshot,ensure_ascii=False)+'\n\n'
+                if wb and heartbeat%5==0:
+                    sample=wb.metric(key)
+                    if sample is None and last_metric is not None:
+                        sample={**last_metric,'output_tps':None,'source':'unavailable'}
+                    if sample is not None and sample!=last_metric:
+                        yield 'event: workbench.metrics\ndata: '+json.dumps(sample,ensure_ascii=False)+'\n\n'
+                    last_metric=sample
                 heartbeat+=1
                 if heartbeat%50==0:yield ': keepalive\n\n'
                 await asyncio.sleep(.2)
         return StreamingResponse(stream(),media_type='text/event-stream',headers={'X-Accel-Buffering':'no'})
+    @app.get('/workbench/')
+    async def vue_home():
+        if not (vue/'index.html').is_file():
+            return JSONResponse({'error':'Vue workbench not built; npm --prefix frontend/workbench run build'},503)
+        return FileResponse(vue/'index.html')
+    if (vue/'assets').is_dir():
+        app.mount('/workbench/assets',StaticFiles(directory=vue/'assets'),name='vue-assets')
     @app.get('/')
     async def home():
         if not (ASSETS/'index.html').is_file():return JSONResponse({'error':'Frontend not built; run npm run build in frontend'},503)
@@ -268,10 +333,16 @@ def create_app(manager=None,port=8765):
     return app
 
 
-def serve(port=8765,execution_image=None,max_concurrent_tasks=2,learning_resources_enabled=False,storage=None):
+def serve(port=8765,execution_image=None,max_concurrent_tasks=2,learning_resources_enabled=False,storage=None,workbench_config=None):
     if type(port) is not int or not 1024<=port<=65535:raise ValueError('Port must be 1024–65535')
+    if workbench_config and (storage is None or Path(storage).resolve()==(ROOT/'runs/chat').resolve()):
+        raise ValueError('Workbench orchestration requires a non-default instance storage directory')
     import uvicorn
     manager=ChatManager(Path(storage) if storage is not None else ROOT/'runs/chat',execution_image=execution_image,max_concurrent_tasks=max_concurrent_tasks,learning_resources_enabled=learning_resources_enabled)
     print(f'AgentHarness 聊天工作台 http://127.0.0.1:{port}  ·  仅本机；执行仅在显式选择镜像且真实自检通过后开放',flush=True)
-    uvicorn.run(create_app(manager,port=port),host='127.0.0.1',port=port,access_log=False)
+    config=None
+    if workbench_config:
+        from .model_workbench import load
+        config=load(workbench_config)
+    uvicorn.run(create_app(manager,port=port,workbench_config=config),host='127.0.0.1',port=port,access_log=False)
     return 0
