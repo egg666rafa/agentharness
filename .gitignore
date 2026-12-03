@@ -31,3 +31,20 @@ ext4.vhdx
 /tmp*/
 frontend/dist/
 frontend/.vite/
+
+# Local workbench, billing and incident artifacts
+*.db
+*.db-*
+*.sqlite
+*.sqlite-*
+*.sqlite3
+*.sqlite3-*
+*.log
+*.receipt.json
+*-receipt.json
+live-usage-smoke-*/
+state-v2/
+sidecar-venv/
+node_modules/
+frontend/workbench/dist/
+!*.example.json

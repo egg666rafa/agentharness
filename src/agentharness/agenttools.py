@@ -235,7 +235,7 @@ def _parse_patch(patch):
                 raise ToolFailure('invalid_arguments', 'Malformed hunk header')
             old_start = int(match.group(1))
             old_count = int(match.group(2)) if match.group(2) is not None else None
-            new_count = int(match.group(4)) if match.group(4) is not None else None
+            new_count = int(match.group(4)) if match.group(4) is not None else 1
             body = []
             index += 1
             seen_old = seen_new = 0
@@ -345,9 +345,11 @@ def prepare_patch(tools, patch):
     return writes, {'files': results, 'applied': len(results)}
 
 
-def apply_patch(tools, patch):
-    """Prevalidate all files; roll back ordinary commit failures, never promise crash atomicity."""
+def apply_patch(tools, patch, *, authorize=None):
+    """Prevalidate all files; an optional host gate runs before the first write."""
     writes, data = prepare_patch(tools, patch)
+    if authorize is not None:
+        authorize(data['files'])
     if tools.control and tools.control.requested():
         raise ToolFailure('cancelled', 'Patch not started: cancellation requested')
     attempted, created_dirs = [], []
