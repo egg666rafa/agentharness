@@ -1,0 +1,45 @@
+model_list:
+  - model_name: glm-5.3-flash-cheap
+    litellm_params:
+      model: openai/glm-5.3-flash-cheap
+      api_base: https://ai.m-hao.com/v1
+      api_key: os.environ/RELAY_PROBE_GUOMO_KEY
+      timeout: 22
+      stream_timeout: 20
+      max_retries: 0
+  - model_name: deepseek-v4.1-flash
+    litellm_params:
+      model: openai/deepseek-v4.1-flash
+      api_base: https://ai.m-hao.com/v1
+      api_key: os.environ/RELAY_PROBE_GUOMO_KEY
+      timeout: 22
+      stream_timeout: 20
+      max_retries: 0
+  - model_name: gpt-6.2-sol
+    litellm_params:
+      model: openai/gpt-6.2-sol
+      api_base: https://api.yunsuisui.top/v1
+      api_key: os.environ/RELAY_PROBE_GPT_KEY
+      timeout: 22
+      stream_timeout: 20
+      max_retries: 0
+  - model_name: gpt-6.2-astra
+    litellm_params:
+      model: openai/gpt-6.2-astra
+      api_base: https://api.yunsuisui.top/v1
+      api_key: os.environ/RELAY_PROBE_GPT_KEY
+      timeout: 22
+      stream_timeout: 20
+      max_retries: 0
+router_settings:
+  num_retries: 0
+  allowed_fails: 1
+  cooldown_time: 60
+  fallbacks: []
+litellm_settings:
+  num_retries: 0
+  turn_off_message_logging: true
+  telemetry: false
+general_settings:
+  master_key: os.environ/AH_WORKBENCH_SIDECAR_KEY
+  disable_spend_logs: true
