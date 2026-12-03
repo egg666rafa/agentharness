@@ -504,6 +504,9 @@ class ChatManager:
             if options and options['memory']:self.memory.ingest(session,text,request_id)
             self._publish(turn_id,'queued')
             self._update_task_status(key,'QUEUED')
+        if workbench_options is not None and text.startswith(('/纠偏 ', '/correct ')):
+            from .incident_traces import capture
+            capture('workbench-user','manual_correction')
         return self.turn(turn_id), True
     def cancel(self,key):
         turn=self.turn(key)

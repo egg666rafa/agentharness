@@ -265,12 +265,12 @@ class ChatCompletionsProvider:
         except ProviderFailure:
             raise
         except APITimeoutError:
-            raise ProviderFailure('provider_timeout') from None
+            raise ProviderFailure('provider_timeout', transport='StreamEndedBeforeTerminal' if stream is not None else None) from None
         except APIStatusError as exc:
             raise ProviderFailure({400:'request_rejected',401:'authentication',403:'authorization',
-                404:'endpoint_or_model_not_found',429:'rate_limit'}.get(exc.status_code,'http_error')) from None
+                404:'endpoint_or_model_not_found',429:'rate_limit'}.get(exc.status_code,'http_error'), http_status=exc.status_code) from None
         except APIConnectionError:
-            raise ProviderFailure('connection') from None
+            raise ProviderFailure('connection', transport='StreamEndedBeforeTerminal' if stream is not None else None) from None
         except Exception:
             raise ProviderFailure('malformed_stream_response') from None
         finally:

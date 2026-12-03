@@ -12,6 +12,7 @@ from .context import ContextManager
 from .control import RunCancelled, RunControl
 from .file_delivery_gate import decode
 from .provider import ProviderFailure
+from .incident_traces import capture, provider_signal, TOOL_CODES, VERIFIER_CODES, NETWORK_CODES
 from .tools import ToolFailure, check_no_links
 from . import workbench_git as git
 from .workbench_gateway import Gateway, Wallet
@@ -543,6 +544,8 @@ class Workbench:
             raise
         except (ValueError,ToolFailure,OSError,ProviderFailure,asyncio.TimeoutError,RecursionError) as exc:
             code=exc.code if isinstance(exc,ProviderFailure) else 'orchestration_plan_or_git_failed'
+            if isinstance(exc,ProviderFailure):
+                capture('workbench-planner',provider_signal(code,transport=exc.transport))
             state.update(phase='degraded',reason_code=code)
             for node in state['nodes']:
                 if node['state']=='QUEUED':node.update(state='FAILED',reason_code=code)
@@ -659,6 +662,8 @@ class Workbench:
                     messages.append({'role':'assistant','content':reply.message.get('content'),'tool_calls':calls})
                     for cid,name,args in pending:
                         result=await tools.call(name,args)
+                        if result.get('error') in TOOL_CODES:
+                            capture('workbench-node','tool')
                         messages.append({'role':'tool','tool_call_id':cid,'content':json.dumps(result,ensure_ascii=False)})
                     context.archive(json.dumps(messages,ensure_ascii=False))
                     phase(step_count=3+step)
@@ -675,7 +680,7 @@ class Workbench:
                         or len(result['summary'])>500):raise ValueError('node_response_contract')
                 if node['writes']:
                     if not tree or not isinstance(result['patch'],str) or not 1<=len(result['patch'])<=16_000:
-                        raise ValueError('node_patch_missing')
+                        raise ProviderFailure('node_patch_missing')
                     control.raise_if_requested()
                     phase(write_started=True,step_count=3)
                     outputs=self._folder(key)/'evidence'
@@ -688,6 +693,8 @@ class Workbench:
                 elif result['patch'] is not None:
                     raise ValueError('readonly_patch_rejected')
                 phase(state='COMPLETED',summary=result['summary'],**({'output_mode':output_mode} if output_mode else {}));mark('completed')
+                if output_mode=='plain_text':
+                    capture('workbench-node','plain_text')
         except (asyncio.CancelledError, RunCancelled):
             phase(state='CANCELLED' if control.requested() else 'INTERRUPTED',reason_code='cancelled_or_interrupted');mark('cancelled')
             raise
@@ -697,6 +704,16 @@ class Workbench:
                   'node_deadline' if isinstance(exc,TimeoutError) else 'node_input_output_or_protocol_error')
             phase(state='LIMITED' if code=='shared_budget_exhausted' else 'FAILED',reason_code=code)
             mark('failed',reason_code=code)
+            delivery=node.get('delivery') or {}
+            if code in VERIFIER_CODES:
+                signal='verifier_error'
+            elif code in {'node_patch_missing','missing_candidate_change'}:
+                signal='missing_artifact'
+            elif delivery.get('status') in {'blocked','failed'} or code in {'node_invalid_final_json','node_patch_must_use_private_tools'}:
+                signal='delivery'
+            else:
+                signal=provider_signal(code,transport=exc.transport if isinstance(exc,ProviderFailure) else None)
+            capture('workbench-node',signal)
         finally:
             if node.get('tree'):
                 node['tree']['state']='retained';self._save(key,state)
@@ -715,6 +732,8 @@ class Workbench:
                     if t['state'] in TURN_END and not n['write_started'] and n['state'] in {'FAILED','INTERRUPTED'} and n['attempt']<3:
                         view['allowed_actions']=['retry_node','takeover_node']
                     else:view['allowed_actions']=[]
+                    if t['state'] in TURN_END and n['state'] in {'COMPLETED','FAILED','LIMITED','INTERRUPTED'}:
+                        view['allowed_actions'].append('collect_bad_case')
                     public.append(view)
                     if n.get('tree'):out['worktrees'].append(n['tree'])
                 t['workbench']={'delegations':public,'controller':state['controller'],'phase':state['phase'],
@@ -731,7 +750,7 @@ class Workbench:
     async def action(self,key,data):
         turn=self.manager.turn(key)
         kind=data.get('action'); rid=data.get('request_id')
-        if (not isinstance(rid,str) or not re.fullmatch(r'[\w-]{8,80}',rid) or kind not in ('retry_node','takeover_node','archive_context')
+        if (not isinstance(rid,str) or not re.fullmatch(r'[\w-]{8,80}',rid) or kind not in ('retry_node','takeover_node','archive_context','collect_bad_case')
                 or set(data)!=({'action','request_id'} if kind=='archive_context' else
                     {'action','request_id','node_id','expected_attempt'}|({'handle'} if kind=='takeover_node' else set()))):
             raise ValueError('无效 Workbench 动作')
@@ -750,6 +769,15 @@ class Workbench:
                 self._archive_state(key,'queued')
         else:
             node=next((n for n in state['nodes'] if n['id']==data['node_id']),None) if state else None
+            if kind=='collect_bad_case':
+                if (not node or turn['state'] not in TURN_END
+                        or node['state'] not in {'COMPLETED','FAILED','LIMITED','INTERRUPTED'}
+                        or type(data['expected_attempt']) is not int or data['expected_attempt']!=node['attempt']):
+                    raise ValueError('节点状态已变化或尚未结束')
+                if not capture('workbench-user','manual_collect'):
+                    raise ValueError('轨迹记录器暂忙，请稍后重试')
+                with self.store.transaction():self._receipt(key,rid,signature)
+                return {'accepted':True,'request_id':rid}
             if not node or turn['state'] not in TURN_END or node['state'] not in {'FAILED','INTERRUPTED'} or node['write_started'] or type(data['expected_attempt']) is not int or data['expected_attempt']!=node['attempt'] or node['attempt']>=3:
                 raise ValueError('节点状态已变化、已开始写入或已达到尝试上限')
             contract=json.loads(turn['preferences']).get('workbench_contract')
@@ -758,7 +786,7 @@ class Workbench:
                 raise ValueError('接管模型不在本轮冻结的渠道目录中')
             # Allow only one repair per turn at once; prevent a stale state overwriting another node.
             if key in self.jobs:raise ValueError('本轮已有节点补跑')
-            prior_tree=node.get('tree')
+            prior_tree=node.get('tree'); prior_reason=node.get('reason_code')
             with self.store.transaction():
                 self._receipt(key,rid,signature)
                 node.update(handle=handle,state='QUEUED',attempt=node['attempt']+1,step_count=0)
@@ -776,6 +804,8 @@ class Workbench:
                     node.update(state='FAILED',reason_code='node_retry_host_failure');self._save(key,state)
                 finally:self.jobs.pop(key,None)
             self.jobs[key]=asyncio.create_task(repair(),name='workbench-node-repair-'+key)
+            if prior_reason not in NETWORK_CODES:
+                capture('workbench-user','manual_retry')
         return {'accepted':True,'request_id':rid}
 
     def _receipt(self,key,rid,body):

@@ -21,6 +21,19 @@
 
 日常入口 `agentharness run` 使用显式输入目录、任务、运行目录与预算；`status` / `check` 可读取运行状态或复核交付。运行目录的 `summary.json`、工具/用量记录和 [ATIF-v1.8 `trajectory.json`](src/agentharness/trajectory.py)是执行证据，不替代外部评分。
 
-同级 `D:\EvalHarness` 不安装或导入 Runtime 源码。已验证的跨仓评测入口在 Runtime 的 `rsi/benchmark-base` 分支：`agentharness.benchmark_worker` 由评测方在指定工作区中作为独立进程启动，用标准输入/输出上的 JSONL 交换 `start`、`model`、`tool`、`done`。评测方拥有模型网关和沙盒命令端口；Worker 不直连模型、不执行宿主 Shell。这个评测入口不属于 Runtime `main` 的日常 CLI。
+独立仓库 `EvalHarness` 不安装或导入 Runtime 源码。已验证的跨仓评测入口在 Runtime 的 `rsi/benchmark-base` 分支：`agentharness.benchmark_worker` 由评测方在指定工作区中作为独立进程启动，用标准输入/输出上的 JSONL 交换 `start`、`model`、`tool`、`done`。评测方拥有模型网关和沙盒命令端口；Worker 不直连模型、不执行宿主 Shell。这个评测入口不属于 Runtime `main` 的日常 CLI。
+
+## 隔离工作台与开发集反馈
+
+| 边界 | 机制 |
+| --- | --- |
+| **浏览器与通道** | 可选 [Vue 工作台](frontend/workbench) 通过同源 Web API 访问 Runtime；[LiteLLM Sidecar](deploy/workbench-sidecar) 仅绑定回环地址，独立配置，不替换 `run`。Runtime 的 SQLite 钱包在请求前事务预留；缺失上游实报用量即拒收，已预留额度不释放。 |
+| **共享主线、私有执行** | 主时间线只回写最终卡片；节点工具循环与候选变更留在节点私有目录。默认对话只读；明确授权的写入进入独立 Worktree，并接受宿主 Diff 和配置的交付门禁。只读卡片可保留纯文本回复，不用纯文本授权写入。 |
+| **按需外部资料** | `/research` 只发受控的公开 GET；`/repo-fetch` 只取用户指定 GitHub SHA 的有界文本快照，不运行 Git 或 Shell。普通对话不触发检索。 |
+| **失败信号旁路** | [采集器](src/agentharness/incident_traces.py)异步写入 `tmp/incident-traces/<UTC 日期>/<incident_id>.jsonl`。正常回复、HTTP 502 和建立 SSE 流前的超时不入能力样本；流协议中断、工具拒绝、交付拒收和三级纯文本降级才采集。用户可在节点结束后点「收录坏案例」，或以 `/纠偏 `（`/correct `）开头发送明确修正；不猜测普通文本情绪。 |
+
+失败轨迹使用 `evalharness-trace-v1`，只导出宿主枚举和固定模板：不收集聊天、代码、请求头、密钥或实际路径，涉及路径只写 `<WORKSPACE>`。队列有界、满则丢弃，采集失败不拦截原始任务；源终态、SQLite 与 ATIF 协议不变。此处的 `AGENT_FAIL` 指轨迹标记的局部契约失效，不回改成功交付或基准成绩。供应商故障及仅有人工标记的样本不直接生成变异。
+
+在 EvalHarness 侧把选中的 JSONL **字节**和独立开发输出目录交给 `triage_and_mutate`；离线验证时注入确定性的归因替身。产出的夹具仍为 `pending_admission`，不自动进正式题库，不读封存集，不触发模型优化或晋升。Runtime 不引用 EvalHarness 源码。
 
 需求、部署范围与历史验收分别见 [项目要求](docs/REQUIREMENTS.md) 和 [开发计划](docs/DEVELOPMENT_PLAN.md)。

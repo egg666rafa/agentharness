@@ -75,7 +75,7 @@ def run_node(monkeypatch,tmp_path):
 def test_readonly_deepseek_card_delivery(run_node,body,mode,display):
     node,charge,folder,seen=run_node(final(body,reasoning_content='PRIVATE_REASONING_FIXTURE'))
     assert (node['state'],node['output_mode'],node['summary'])==('COMPLETED',mode,display)
-    assert not node.get('delivery') and node['allowed_actions']==[]
+    assert not node.get('delivery') and node['allowed_actions']==['collect_bad_case']
     assert (charge['status'],charge['charged'])==('reported',74)
     assert (folder/'archive.json').is_file()
     archive=''.join(p.read_text(encoding='utf-8') for p in (folder/'context').glob('*.txt'))

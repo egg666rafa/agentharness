@@ -12,7 +12,7 @@ from agentharness.workbench_gateway import Gateway, Wallet
 from test_model_workbench import post, terminal
 
 
-CONFIG = json.loads((Path(__file__).parents[1]/'pilot-workbench.json').read_text(encoding='utf-8'))
+CONFIG = json.loads((Path(__file__).parents[1]/'deploy/workbench-sidecar/workbench.example.json').read_text(encoding='utf-8'))
 CONFIG.pop('sidecar',None)
 
 

@@ -40,6 +40,7 @@ frontend/.vite/
 *.sqlite3
 *.sqlite3-*
 *.log
+receipt.json
 *.receipt.json
 *-receipt.json
 live-usage-smoke-*/
@@ -47,4 +48,3 @@ state-v2/
 sidecar-venv/
 node_modules/
 frontend/workbench/dist/
-!*.example.json

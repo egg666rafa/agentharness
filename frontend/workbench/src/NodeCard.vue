@@ -18,7 +18,7 @@ const emit=defineEmits<{act:[kind:string];open:[path:string];quote:[handle:strin
    <div><span class="eyebrow">03 / 独立检查</span><button v-if="node.delivery.receipt_ref" class="inline" :class="node.delivery.status" @click="emit('open',node.delivery.receipt_ref)"><FileCheck2 :size="14"/> {{changeLabels[node.delivery.status]}}</button><span v-else :class="node.delivery.status">{{changeLabels[node.delivery.status]}}</span></div>
   </div>
   <button v-if="node.summary" type="button" class="outline" @click="emit('quote',node.handle,node.summary)">引用追问</button>
-  <div v-if="node.allowed_actions.length" class="node-buttons"><button v-if="node.allowed_actions.includes('retry_node')" type="button" :disabled="busy" @click="emit('act','retry_node')"><RotateCw :size="14"/>重试此节点</button><button v-if="node.allowed_actions.includes('takeover_node')" type="button" :disabled="busy" @click="emit('act','takeover_node')"><Split :size="14"/>换模型接管</button></div>
+  <div v-if="node.allowed_actions.length" class="node-buttons"><button v-if="node.allowed_actions.includes('collect_bad_case')" type="button" class="outline" :disabled="busy" @click="emit('act','collect_bad_case')">收录坏案例</button><button v-if="node.allowed_actions.includes('retry_node')" type="button" :disabled="busy" @click="emit('act','retry_node')"><RotateCw :size="14"/>重试此节点</button><button v-if="node.allowed_actions.includes('takeover_node')" type="button" :disabled="busy" @click="emit('act','takeover_node')"><Split :size="14"/>换模型接管</button></div>
  </div>
 </details></template>
 

@@ -22,6 +22,7 @@ from .dispatcher import ToolDispatcher
 from .tool_contract import model_specs
 from .config import Limits
 from .provider import ProviderFailure, public_message
+from .incident_traces import capture, provider_signal, TOOL_CODES
 from .repeat_guard import RepeatToolReminder
 from .repair import RepairGuard
 from .tools import FileTools, ToolFailure, snapshot, check_root, check_no_links
@@ -236,6 +237,16 @@ class Runtime:
         self.sequence += 1
         event = {"seq": self.sequence, "time": datetime.now(timezone.utc).isoformat(), "type": kind, **data}
         self.state_store.append_event(event)
+        if kind == 'tool_result':
+            failure = data['result'].get('error', {})
+            if failure.get('code') in TOOL_CODES:
+                capture('runtime', 'tool' if data.get('dispatched') is False else 'tool_policy')
+        elif kind == 'verification':
+            status = data.get('status')
+            if status in {'FAIL', 'VIOLATION'} or (status is None and data.get('passed') is False):
+                capture('runtime', 'missing_artifact' if 'missing_report_artifact' in data.get('errors', ()) else 'delivery')
+            elif status == 'ERROR':
+                capture('runtime', 'verifier_error')
         if self.on_event:
             self.on_event(event)
 
@@ -1435,6 +1446,8 @@ class Runtime:
                     error = 'user_cancelled' if isinstance(exc, RunCancelled) else exc.code if isinstance(exc, ProviderFailure) else 'process_interrupt' if isinstance(exc, asyncio.CancelledError) else 'provider_timeout'
                     self.usage.append({"call": self.calls, "requested_model": self.model_config.get('model'),
                                        "returned_model": None, "seconds": time.monotonic() - start, "usage": None, "error": error})
+                    if isinstance(exc, ProviderFailure):
+                        capture('runtime', provider_signal(error, transport=exc.transport))
                     # Unknown remote usage is not free; reserve this request's full output budget.
                     self.output_charged += max_tokens
                     self.emit('model_error', **self.usage[-1], budget_charge=max_tokens,
@@ -1473,6 +1486,7 @@ class Runtime:
                 error = 'malformed_usage' if malformed else 'provider_exceeded_output_limit' if charge > max_tokens else None
                 if error:
                     self.usage[-1]['error'] = error
+                    capture('runtime', provider_signal(error))
                     self.emit('model_error', **self.usage[-1], budget_charge=charge, charge_basis=basis)
                     raise ProviderFailure(error)
                 self.emit('model_response', **self.usage[-1], finish_reason=reply.finish_reason,
@@ -1489,7 +1503,11 @@ class Runtime:
                 if reply.finish_reason not in {'stop', 'tool_calls'}:
                     self.stop('FAILED', 'unsupported_finish_reason')
                     break
-                calls = self.validate_message(reply)
+                try:
+                    calls = self.validate_message(reply)
+                except ProviderFailure as exc:
+                    capture('runtime', provider_signal(exc.code))
+                    raise
                 self.messages.append(reply.message)
                 self.pending,self.pending_index=calls,0
                 final_error = None
@@ -1525,6 +1543,8 @@ class Runtime:
         except ProviderFailure as exc:
             self.stop('FAILED', exc.code)
         except ToolFailure as exc:
+            if exc.code in TOOL_CODES:
+                capture('runtime', 'tool')
             self.stop('FAILED', 'tool_' + exc.code)
         except asyncio.CancelledError:
             self.stop('INTERRUPTED', 'process_interrupt_checkpoint_available')

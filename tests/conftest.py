@@ -12,6 +12,8 @@ ROOT = Path(__file__).resolve().parents[1]
 def isolate_private_config(monkeypatch, tmp_path):
     # Tests must never inspect real user credentials or accidentally use a Live key.
     import agentharness.config as config
+    import agentharness.incident_traces as incidents
+    monkeypatch.setattr(incidents, 'DEFAULT_ROOT', tmp_path/'incident-traces')
     monkeypatch.setattr(config, 'LOCAL_CONFIG_PATH', tmp_path/'isolated-config.local.json')
     monkeypatch.setattr(config, 'CHAT_CONFIG_PATH', tmp_path/'isolated-config.local.chat.json')
     monkeypatch.delenv('AGENTHARNESS_WIKI_DIR', raising=False)

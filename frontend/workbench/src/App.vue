@@ -43,8 +43,9 @@ function continueOutput(turn:Turn,node?:Node){
    handle?[handle]:[],false,[],false,[],{turn_id:turn.id,...(node?{node_id:node.id}:{})});
 }
 type SessionCreated={id:string};
-async function act(turn:Turn,action:string,node?:Node,handle?:string){busy.value=true;fault.value='';try{if(demo){if(node){node.state='QUEUED';node.attempt++;node.allowed_actions=[];if(handle)node.handle=handle;}else if(context.value){context.value.used=Math.max(0,context.value.used-5600);context.value.archives++;}return;}
+async function act(turn:Turn,action:string,node?:Node,handle?:string){busy.value=true;fault.value='';try{if(demo){if(action==='collect_bad_case')return;if(node){node.state='QUEUED';node.attempt++;node.allowed_actions=[];if(handle)node.handle=handle;}else if(context.value){context.value.used=Math.max(0,context.value.used-5600);context.value.archives++;}return;}
  await api(`turns/${turn.id}/workbench-actions`,{action,request_id:crypto.randomUUID(),...(node?{node_id:node.id,expected_attempt:node.attempt}:{}),...(handle?{handle}:{})});
+ if(action==='collect_bad_case')preview.value={title:'已提交收录',text:'只记录结构化异常信号，不保存聊天正文或文件内容。'};
  }catch(e){error(e);}finally{busy.value=false;}}
 function nodeAction(turn:Turn,node:Node,action:string){if(action==='takeover_node')take.value={turn,node,handle:''};else void act(turn,action,node);}
 async function cancel(){if(!detail.value?.active)return;if(demo){detail.value.active=null;return;}try{await api(`turns/${detail.value.active}/cancel`,{});}catch(e){error(e);}}
