@@ -2,6 +2,8 @@
 
 可恢复的文件任务 Agent Runtime。它把模型、工具执行和交付验收分开，在任务中断后沿持久检查点续跑。恢复时按执行回执判断下一步，已完成的动作直接复用结果，副作用未知时等待处理。
 
+Runtime 生成候选文件和运行证据，EvalHarness 负责独立评分与版本准入。[**前往 EvalHarness →**](https://github.com/egg666rafa/eval-harness)
+
 ## 快速体验
 
 在仓库根目录使用 Python 3.12。安装完成后，演示无需 API Key、网络或 Docker。
@@ -36,8 +38,12 @@ flowchart LR
     E -->|"未启动或已有确认回执"| B
     E -->|"副作用未知"| F["等待显式处理"]
     B --> G["程序验收与交付"]
-    G -.-> H["独立评测门禁"]
+    G --> I["交付产物、运行摘要与轨迹"]
+    I -.->|"经受信执行方整理"| H["EvalHarness：独立评分与发布门"]
+    H --> J["逐题判定与拦截原因，供开发者复盘"]
 ```
+
+文件交付校准时，EvalHarness 通过独立子进程向 [`file_delivery_cli`](src/agentharness/file_delivery_cli.py) 发送开发夹具，并读取返回的验收回执。[校准与收据契约](https://github.com/egg666rafa/eval-harness/blob/main/eval_harness/v2/RELEASE_GATE.md)
 
 | 机制 | 实现与证据 |
 | --- | --- |
@@ -48,7 +54,7 @@ flowchart LR
 ## 验证范围
 
 - 本仓覆盖进程硬中断、并发恢复拒绝、未知模型用量保守计入预算、执行回执去重和交付范围拒绝。演示使用合成任务。
-- EvalHarness 在独立仓库维护。开发集按题、变体和轮次配对，关键项退化可阻断，缺失结果保留为缺失。虚线表示证据边界，当前快照未接入跨仓联跑。[EvalHarness 固定版本](https://github.com/egg666rafa/eval-harness/tree/96d9a10d3105e4751f2f4ab29a01fc09b6fbd861)
+- 运行目录保留候选文件、`summary.json` 和 `trajectory.json`。图中虚线表示受信执行方核验这些证据，并按评测契约整理评分收据。
 - 当前是单机运行时。文件检查点与租约依赖本地文件系统，运行中的进程和未知外部副作用需要显式处理。交付检查覆盖已声明断言。
 
 [快照范围与验证记录](docs/snapshot.md)
